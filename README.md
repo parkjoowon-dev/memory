@@ -82,7 +82,7 @@ npm run dev
 Vercel 프로젝트 `memory` (리전 `icn1` 서울 — Supabase 와 같은 지역).
 
 - 환경 변수는 Vercel 프로젝트 설정에 넣는다(`.env.example` 의 항목). `NEXT_PUBLIC_*` 는 빌드할 때 들어가므로 바꾸면 다시 배포.
-- GitHub 저장소를 Vercel 프로젝트에 연결하면 `main` 에 push 할 때마다 배포된다. CLI 로는 `vercel deploy --prod`.
+- GitHub 저장소(`parkjoowon-dev/memory`)가 Vercel 프로젝트에 연결돼 있어 `main` 에 push 하면 자동 배포된다. 수동으로는 `vercel deploy --prod`.
 - 서버리스 주의점(코드에 반영됨)
   - 함수 요청 한도 4.5MB → 사진은 한 장씩 보낸다.
   - DB 연결은 함수 인스턴스당 1개. 함수가 얼었다 깨어나면 끊긴 소켓에서 쿼리가 멈추므로, 15초 넘게 안 쓴 연결은 새로 만든다(`src/lib/db.ts`).
