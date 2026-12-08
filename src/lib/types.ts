@@ -23,6 +23,8 @@ export interface DeckMeta {
   frontLang: string; // 발음 듣기 언어: auto | none | ko-KR | en-US ...
   backLang: string;
   isPublic: boolean;
+  categoryId: string | null;
+  studyDate: string; // YYYY-MM-DD
   createdAt: string;
   updatedAt: string;
 }
@@ -45,6 +47,13 @@ export interface DeckDetail extends DeckMeta {
   cards: Card[];
   progress: Progress[]; // 로그인하지 않았으면 []
   isOwner: boolean;
+  categoryPath: Category[]; // 주인에게만 (위 → 아래)
+}
+
+export interface Category {
+  id: string;
+  parentId: string | null;
+  name: string;
 }
 
 export interface DeckInput {
@@ -55,6 +64,8 @@ export interface DeckInput {
   backLang?: string;
   backLabel?: string;
   isPublic?: boolean;
+  categoryId?: string | null;
+  studyDate?: string;
   cards: CardInput[];
 }
 

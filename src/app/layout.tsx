@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import NewDeckLink from "@/components/NewDeckLink";
 import "./globals.css";
 import { getUser } from "@/lib/supabase/server";
 
@@ -20,7 +22,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <div className="spacer" />
           {user ? (
             <>
-              <Link href="/new" className="btn small primary">+ 새 세트</Link>
+              <Suspense fallback={<Link href="/new" className="btn small primary">+ 새 세트</Link>}>
+                <NewDeckLink />
+              </Suspense>
               <span className="user" title={user.email ?? ""}>{user.email}</span>
               <form action="/auth/signout" method="post">
                 <button className="btn small ghost">로그아웃</button>

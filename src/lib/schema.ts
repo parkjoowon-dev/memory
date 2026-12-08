@@ -22,6 +22,17 @@ create table if not exists ${schema}.decks (
 create index if not exists decks_owner_idx on ${schema}.decks (owner_id, updated_at desc);
 create index if not exists decks_public_idx on ${schema}.decks (is_public, updated_at desc);
 
+-- 개인별 카테고리(폴더). 폴더 안에 폴더 (예: 5학년 › 1학기 › 영어)
+create table if not exists ${schema}.categories (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null,
+  parent_id   uuid references ${schema}.categories(id) on delete set null,
+  name        text not null,
+  position    integer not null default 0,
+  created_at  timestamptz not null default now()
+);
+create index if not exists categories_owner_idx on ${schema}.categories (owner_id, parent_id);
+
 create table if not exists ${schema}.cards (
   id          uuid primary key default gen_random_uuid(),
   deck_id     uuid not null references ${schema}.decks(id) on delete cascade,
@@ -71,7 +82,14 @@ create table if not exists ${schema}.ai_usage (
 alter table ${schema}.decks add column if not exists front_lang text not null default 'auto';
 alter table ${schema}.decks add column if not exists back_lang text not null default 'auto';
 
+-- 카테고리·학습 날짜 (일별로 묶어 보기)
+alter table ${schema}.decks add column if not exists category_id uuid references ${schema}.categories(id) on delete set null;
+alter table ${schema}.decks add column if not exists study_date date;
+update ${schema}.decks set study_date = (created_at at time zone 'Asia/Seoul')::date where study_date is null;
+create index if not exists decks_category_idx on ${schema}.decks (owner_id, category_id, study_date desc);
+
 alter table ${schema}.decks enable row level security;
+alter table ${schema}.categories enable row level security;
 alter table ${schema}.cards enable row level security;
 alter table ${schema}.card_progress enable row level security;
 alter table ${schema}.results enable row level security;

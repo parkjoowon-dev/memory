@@ -24,6 +24,15 @@ export default function DeckHome() {
 
   return (
     <div className="stack">
+      {deck.isOwner && (
+        <div className="crumb-line">
+          <Link href="/">📚 내 세트</Link>
+          {deck.categoryPath.map((c) => (
+            <span key={c.id}> › <Link href={`/?c=${c.id}`}>{c.name}</Link></span>
+          ))}
+          <span> · {deck.studyDate.replace(/^(\d{4})-(\d{2})-(\d{2})$/, (_m, _y, mo, d) => `${Number(mo)}월 ${Number(d)}일`)}</span>
+        </div>
+      )}
       <div className="card stack">
         <div className="row">
           <h1 style={{ margin: 0 }}>{deck.title}</h1>

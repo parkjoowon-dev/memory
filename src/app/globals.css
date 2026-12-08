@@ -295,3 +295,19 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 /* 넘기기 카드는 공간이 넓으니 문장을 더 크게 */
 .flip-face .card-text.fs-s { font-size: 1.45rem; }
 .flip-face .card-text.fs-xs { font-size: 1.15rem; }
+
+/* 내 세트: 폴더 › 날짜 */
+.crumbs { gap: 6px; font-size: .95rem; }
+.crumb { background: none; border: 0; padding: 4px 2px; font-weight: 600; color: var(--muted); }
+.crumb.on { color: var(--ink); font-size: 1.15rem; }
+.folders { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.folder { display: flex; flex-direction: column; gap: 6px; text-align: left; cursor: pointer; }
+.folder:active { transform: scale(.98); }
+.folder-name { font-weight: 700; font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder .meta, .deck-row .meta { font-size: .8rem; color: var(--muted); }
+.date-head { font-size: .85rem; font-weight: 700; color: var(--accent); margin-top: 6px; }
+.deck-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.deck-row .title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-row .pct { font-weight: 700; color: var(--muted); font-size: .9rem; }
+.crumb-line { font-size: .8rem; color: var(--muted); margin-bottom: 6px; }
+.crumb-line a { color: var(--accent); }

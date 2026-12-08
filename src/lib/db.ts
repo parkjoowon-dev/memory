@@ -55,7 +55,7 @@ async function ensureSchema(sql: postgres.Sql) {
   const [r] = await sql<{ ok: boolean }[]>`
     select exists (
       select 1 from information_schema.columns
-      where table_schema = ${SCHEMA} and table_name = 'decks' and column_name = 'back_lang'
+      where table_schema = ${SCHEMA} and table_name = 'decks' and column_name = 'study_date'
     ) as ok`;
   if (!r?.ok) await sql.unsafe(schemaSql(SCHEMA));
 }

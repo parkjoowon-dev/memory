@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, shrinkImage } from "@/lib/client";
 import { parseCards, type SplitMode } from "@/lib/parse";
 import { LANGS } from "@/lib/speech";
-import type { DeckDetail } from "@/lib/types";
+import type { Category, DeckDetail } from "@/lib/types";
 
 interface Row {
   key: string;
@@ -23,13 +23,44 @@ interface OcrResponse {
 
 const key = () => crypto.randomUUID();
 
-export default function DeckEditor({ initial }: { initial?: DeckDetail }) {
+const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+
+/** 폴더를 트리 순서로, 깊이와 함께 */
+function flattenTree(cats: Category[]) {
+  const out: { c: Category; depth: number }[] = [];
+  const kids = (pid: string | null) =>
+    cats.filter((c) => c.parentId === pid).sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+  const walk = (pid: string | null, depth: number) => kids(pid).forEach((c) => { out.push({ c, depth }); walk(c.id, depth + 1); });
+  walk(null, 0);
+  return out;
+}
+
+export default function DeckEditor({ initial, initialCategoryId }: { initial?: DeckDetail; initialCategoryId?: string | null }) {
   const router = useRouter();
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [frontLabel, setFrontLabel] = useState(initial?.frontLabel ?? "앞면");
   const [backLabel, setBackLabel] = useState(initial?.backLabel ?? "뒷면");
   const [isPublic, setIsPublic] = useState(initial?.isPublic ?? false);
+  const [categoryId, setCategoryId] = useState<string | null>(initial ? initial.categoryId : initialCategoryId ?? null);
+  const [studyDate, setStudyDate] = useState(initial?.studyDate ?? kstToday());
+  const [cats, setCats] = useState<Category[]>([]);
+  useEffect(() => {
+    api<{ categories: Category[] }>("/api/categories").then((r) => setCats(r.categories)).catch(() => {});
+  }, []);
+  const tree = useMemo(() => flattenTree(cats), [cats]);
+  const addFolder = async () => {
+    const parent = cats.find((c) => c.id === categoryId);
+    const name = prompt(parent ? `'${parent.name}' 안에 만들 폴더 이름` : "새 폴더 이름 (예: 5학년)");
+    if (!name?.trim()) return;
+    try {
+      const c = await api<Category>("/api/categories", { method: "POST", body: JSON.stringify({ name, parentId: categoryId }) });
+      setCats((cs) => [...cs, c]);
+      setCategoryId(c.id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "폴더 만들기 실패");
+    }
+  };
   const [frontLang, setFrontLang] = useState(initial?.frontLang ?? "auto");
   const [backLang, setBackLang] = useState(initial?.backLang ?? "auto");
   const [rows, setRows] = useState<Row[]>(
@@ -115,7 +146,7 @@ export default function DeckEditor({ initial }: { initial?: DeckDetail }) {
     if (!valid.length) return setErr("앞면과 뒷면이 모두 있는 카드가 한 장 이상 필요합니다.");
     setBusy("저장 중…");
     const body = JSON.stringify({
-      title, description, frontLabel, backLabel, frontLang, backLang, isPublic,
+      title, description, frontLabel, backLabel, frontLang, backLang, isPublic, categoryId, studyDate,
       cards: valid.map(({ id, front, back, note }) => ({ id, front, back, note })),
     });
     try {
@@ -137,7 +168,7 @@ export default function DeckEditor({ initial }: { initial?: DeckDetail }) {
     if (!initial || !confirm(`'${initial.title}' 세트를 지울까요? 카드와 기록이 모두 사라집니다.`)) return;
     try {
       await api(`/api/decks/${initial.id}`, { method: "DELETE" });
-      router.push("/");
+      router.push(initial.categoryId ? `/?c=${initial.categoryId}` : "/");
       router.refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "삭제 실패");
@@ -177,6 +208,24 @@ export default function DeckEditor({ initial }: { initial?: DeckDetail }) {
             <select className="input" value={backLang} onChange={(e) => setBackLang(e.target.value)}>
               {LANGS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
             </select>
+          </label>
+        </div>
+        <div className="grid-2">
+          <label className="field">
+            📁 폴더
+            <div className="row" style={{ gap: 6 }}>
+              <select className="input" value={categoryId ?? ""} onChange={(e) => setCategoryId(e.target.value || null)}>
+                <option value="">(폴더 없음)</option>
+                {tree.map(({ c, depth }) => (
+                  <option key={c.id} value={c.id}>{"\u00a0\u00a0".repeat(depth)}{depth ? "└ " : ""}{c.name}</option>
+                ))}
+              </select>
+              <button type="button" className="btn small" onClick={addFolder} title="이 안에 새 폴더">+</button>
+            </div>
+          </label>
+          <label className="field">
+            📅 학습 날짜
+            <input className="input" type="date" value={studyDate} onChange={(e) => setStudyDate(e.target.value || kstToday())} />
           </label>
         </div>
         <label className="row" style={{ fontSize: ".9rem" }}>
