@@ -11,6 +11,8 @@ export default function DeckTabs() {
   const tabs = [
     { href: base, label: "세트" },
     { href: `${base}/swipe`, label: "↕️ 넘기기" },
+    { href: `${base}/write`, label: "✍️ 쓰기" },
+    { href: `${base}/listen`, label: "🎧 듣기" },
     { href: `${base}/quiz`, label: "❓ 퀴즈" },
     { href: `${base}/exam`, label: "📝 시험" },
   ];

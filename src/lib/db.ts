@@ -55,12 +55,20 @@ function createClient() {
 
 /** 최신 스키마(마지막에 추가한 칼럼)가 이미 있으면 DDL 을 건너뛴다 */
 async function ensureSchema(sql: postgres.Sql) {
-  const [r] = await sql<{ ok: boolean }[]>`
+  const latest = (q: postgres.Sql | postgres.TransactionSql) => q<{ ok: boolean }[]>`
     select exists (
       select 1 from information_schema.columns
-      where table_schema = ${SCHEMA} and table_name = 'decks' and column_name = 'study_date'
+      where table_schema = ${SCHEMA} and table_name = 'card_progress' and column_name = 'due_date'
     ) as ok`;
-  if (!r?.ok) await sql.unsafe(schemaSql(SCHEMA));
+  const [r] = await latest(sql);
+  if (r?.ok) return;
+  // 배포 직후 여러 인스턴스가 동시에 DDL 을 돌리면 서로 테이블 잠금을 기다리다 타임아웃 난다.
+  // 트랜잭션 잠금으로 한 곳만 돌리고, 나머지는 기다린 뒤 다시 확인해서 건너뛴다.
+  await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtext(${"memory-schema:" + SCHEMA}))`;
+    const [again] = await latest(tx);
+    if (!again?.ok) await tx.unsafe(schemaSql(SCHEMA));
+  });
 }
 
 /** 처음 쓸 때 테이블이 없으면 만든다 (create ... if not exists 라 여러 번 돌아도 안전) */

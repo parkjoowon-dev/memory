@@ -123,6 +123,7 @@ export default function Library({ decks, categories: initialCats }: { decks: Dec
 
       <div className="row">
         <button className="btn small" onClick={addFolder}>📁 + 폴더</button>
+        {current && <Link href={`/today?c=${current}`} className="btn small">🧠 이 폴더 복습</Link>}
         <div className="spacer" />
         <Link href={newHref} className="btn primary small">+ 새 세트</Link>
       </div>

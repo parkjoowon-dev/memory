@@ -43,7 +43,7 @@ export function DeckProvider({ initial, loggedIn, children }: { initial: DeckDet
         return next;
       });
       if (!loggedIn) return;
-      api(`/api/decks/${deck.id}/progress`, { method: "POST", body: JSON.stringify({ events }) })
+      api(`/api/decks/${deck.id}/progress`, { method: "POST", keepalive: true, body: JSON.stringify({ events }) })
         .then(() => setSaveError(null))
         .catch((e) => setSaveError(e.message));
     },

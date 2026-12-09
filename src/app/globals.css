@@ -311,3 +311,35 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem
 .deck-row .pct { font-weight: 700; color: var(--muted); font-size: .9rem; }
 .crumb-line { font-size: .8rem; color: var(--muted); margin-bottom: 6px; }
 .crumb-line a { color: var(--accent); }
+
+/* 오늘의 학습 */
+.today-banner { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg, var(--accent), #8f6cff); color: #fff; border: 0; }
+.today-title { font-weight: 800; font-size: 1.1rem; }
+.today-sub { font-size: .88rem; opacity: .92; margin-top: 2px; }
+.today-streak { font-weight: 800; font-size: 1.2rem; }
+.today-go { background: #fff; color: var(--accent); border: 0; }
+.today-card { display: flex; flex-direction: column; gap: 14px; }
+.today-nums { display: flex; justify-content: space-around; text-align: center; }
+.streak-big { font-size: 1.4rem; font-weight: 800; margin-top: 10px; }
+.method-list { margin: 0; padding-left: 18px; font-size: .88rem; line-height: 1.6; color: var(--ink); }
+.method-list li { margin-bottom: 4px; }
+.step-hint { text-align: center; font-size: .85rem; color: var(--muted); }
+.ok-text { color: var(--ok); }
+.bad-text { color: var(--bad); }
+.deck-chip { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; background: var(--line); border-radius: 99px; padding: 2px 8px; }
+.big-listen { font-size: 1.2rem; min-height: 60px; padding: 0 28px; }
+.type-input { font-size: 1.2rem; min-height: 52px; flex: 1; }
+.type-input.is-ok { border-color: var(--ok); background: var(--ok-soft); }
+.type-input.is-bad { border-color: var(--bad); background: var(--bad-soft); }
+.answer-diff { font-size: 1.2rem; font-weight: 600; display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.answer-diff .miss { color: var(--bad); text-decoration: underline; text-decoration-thickness: 2px; }
+
+/* 기록 막대 */
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; margin: 10px 0 4px; }
+.bars.small { height: 100px; gap: 8px; }
+.bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+.bar { width: 100%; min-height: 0; background: var(--accent-soft); border-radius: 3px 3px 0 0; display: flex; align-items: flex-end; overflow: hidden; }
+.bar-ok { width: 100%; background: var(--ok); opacity: .75; }
+.bar.future { background: var(--accent); opacity: .7; max-width: 32px; }
+.bar-num { font-size: .7rem; color: var(--muted); }
+.bar-day { font-size: .7rem; color: var(--muted); }

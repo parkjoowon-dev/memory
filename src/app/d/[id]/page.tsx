@@ -57,6 +57,16 @@ export default function DeckHome() {
           <b>넘기며 외우기</b>
           <span className="desc">알면 위로, 모르면 아래로 — 모르는 카드는 다 알 때까지 다시 나와요</span>
         </Link>
+        <Link href={`${base}/write`} className="card mode">
+          <span className="icon">✍️</span>
+          <b>직접 쓰기</b>
+          <span className="desc">보고 직접 써 보기</span>
+        </Link>
+        <Link href={`${base}/listen`} className="card mode">
+          <span className="icon">🎧</span>
+          <b>듣고 쓰기</b>
+          <span className="desc">소리만 듣고 받아쓰기</span>
+        </Link>
         <Link href={`${base}/quiz`} className="card mode">
           <span className="icon">❓</span>
           <b>퀴즈</b>

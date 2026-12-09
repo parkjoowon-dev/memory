@@ -1,6 +1,7 @@
 import "server-only";
 import type postgres from "postgres";
 import { db, SCHEMA } from "./db";
+import { addDays, isLearned, srsNext } from "./srs";
 import type {
   Card,
   Category,
@@ -12,6 +13,9 @@ import type {
   Progress,
   ProgressEvent,
   ResultRecord,
+  ReviewCard,
+  StatsResponse,
+  TodayResponse,
 } from "./types";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -211,6 +215,47 @@ export async function deleteDeck(userId: string, id: string): Promise<boolean> {
   return r.count > 0;
 }
 
+/** 기록 하나를 반영: 기존 통계 + 간격 반복 단계 + 날짜별 학습 기록 */
+async function applyEvent(tx: postgres.TransactionSql, userId: string, deckId: string, e: ProgressEvent, today: string) {
+  if (e.type === "clear") {
+    await tx`update ${t(tx, "card_progress")} set last_correct = null, updated_at = now()
+             where user_id = ${userId} and card_id = ${e.cardId}`;
+    return;
+  }
+  // known(넘기기 알아요/몰라요)도 맞힘/틀림으로 본다
+  const correct = e.type === "answer" ? e.correct : e.value;
+  const [cur] = await tx<{ box: number; due_date: Date | string | null; last_reviewed: Date | string | null; known: boolean }[]>`
+    select box, due_date, last_reviewed, known from ${t(tx, "card_progress")}
+    where user_id = ${userId} and card_id = ${e.cardId} for update`;
+  const next = srsNext(
+    { box: cur?.box ?? 0, dueDate: dateStr(cur?.due_date), lastReviewed: dateStr(cur?.last_reviewed) },
+    correct,
+    today,
+  );
+  // "외움": 넘기기에서 직접 표시한 값, 아니면 3단계 이상이면 외운 것으로
+  const known = e.type === "known" ? e.value : correct ? (cur?.known ?? false) || isLearned(next.box) : false;
+  const answer = e.type === "answer" ? e.correct : null;
+  await tx`
+    insert into ${t(tx, "card_progress")} as p
+      (user_id, card_id, deck_id, known, correct_count, wrong_count, last_correct,
+       box, due_date, last_reviewed, first_reviewed, review_count)
+    values (${userId}, ${e.cardId}, ${deckId}, ${known},
+            ${correct ? 1 : 0}, ${correct ? 0 : 1}, ${answer},
+            ${next.box}, ${next.dueDate}, ${next.lastReviewed}, ${today}, 1)
+    on conflict (user_id, card_id) do update set
+      known = ${known},
+      correct_count = p.correct_count + ${correct ? 1 : 0},
+      wrong_count = p.wrong_count + ${correct ? 0 : 1},
+      last_correct = coalesce(${answer}::boolean, p.last_correct),
+      box = ${next.box}, due_date = ${next.dueDate}, last_reviewed = ${next.lastReviewed},
+      first_reviewed = coalesce(p.first_reviewed, ${today}),
+      review_count = p.review_count + 1,
+      updated_at = now()`;
+  await tx`
+    insert into ${t(tx, "study_log")} as l (user_id, day, reviews, correct) values (${userId}, ${today}, 1, ${correct ? 1 : 0})
+    on conflict (user_id, day) do update set reviews = l.reviews + 1, correct = l.correct + ${correct ? 1 : 0}`;
+}
+
 export async function applyProgress(userId: string, deckId: string, events: ProgressEvent[]) {
   if (!isUuid(deckId)) return;
   const sql = await db();
@@ -218,28 +263,32 @@ export async function applyProgress(userId: string, deckId: string, events: Prog
   const deck = await getDeck(deckId, userId);
   if (!deck) throw new Error("세트를 찾을 수 없습니다.");
   const valid = new Set(deck.cards.map((c) => c.id));
+  const today = kstToday();
   await sql.begin(async (tx) => {
-    for (const e of events.slice(0, 500)) {
-      if (!valid.has(e.cardId)) continue;
-      if (e.type === "clear") {
-        await tx`update ${t(tx, "card_progress")} set last_correct = null, updated_at = now()
-                 where user_id = ${userId} and card_id = ${e.cardId}`;
-        continue;
-      }
-      const known = e.type === "known" ? e.value : null;
-      const correct = e.type === "answer" ? e.correct : null;
-      await tx`
-        insert into ${t(tx, "card_progress")} as p (user_id, card_id, deck_id, known, correct_count, wrong_count, last_correct)
-        values (${userId}, ${e.cardId}, ${deckId}, ${known ?? false},
-                ${correct === true ? 1 : 0}, ${correct === false ? 1 : 0}, ${correct})
-        on conflict (user_id, card_id) do update set
-          known = coalesce(${known}::boolean, p.known),
-          correct_count = p.correct_count + ${correct === true ? 1 : 0},
-          wrong_count = p.wrong_count + ${correct === false ? 1 : 0},
-          last_correct = coalesce(${correct}::boolean, p.last_correct),
-          updated_at = now()`;
+    for (const e of events.slice(0, 500)) if (valid.has(e.cardId)) await applyEvent(tx, userId, deckId, e, today);
+  });
+}
+
+/** 오늘의 학습: 여러 세트의 카드 결과를 한 번에 (카드마다 세트를 찾아 권한 확인) */
+export async function applyReview(userId: string, events: { cardId: string; correct: boolean }[]) {
+  const list = events.filter((e) => isUuid(e.cardId) && typeof e.correct === "boolean").slice(0, 500);
+  if (!list.length) return 0;
+  const sql = await db();
+  const rows = await sql<{ id: string; deck_id: string }[]>`
+    select c.id, c.deck_id from ${t(sql, "cards")} c join ${t(sql, "decks")} d on d.id = c.deck_id
+    where c.id = any(${list.map((e) => e.cardId)}::uuid[]) and (d.owner_id = ${userId} or d.is_public)`;
+  const deckOf = new Map(rows.map((r) => [r.id, r.deck_id]));
+  const today = kstToday();
+  let n = 0;
+  await sql.begin(async (tx) => {
+    for (const e of list) {
+      const deckId = deckOf.get(e.cardId);
+      if (!deckId) continue;
+      await applyEvent(tx, userId, deckId, { cardId: e.cardId, type: "answer", correct: e.correct }, today);
+      n++;
     }
   });
+  return n;
 }
 
 export async function addResult(userId: string, deckId: string, r: Omit<ResultRecord, "createdAt">) {
@@ -359,4 +408,166 @@ export async function deleteCategory(userId: string, id: string): Promise<boolea
     await tx`delete from ${t(tx, "categories")} where id = ${id} and owner_id = ${userId}`;
     return true;
   });
+}
+
+// ---------------- 오늘의 학습 · 기록 ----------------
+
+/** 폴더와 그 아래 폴더 id 전부 (내 것만) */
+async function folderTree(sql: Sql, userId: string, categoryId: string): Promise<string[]> {
+  const rows = await sql<{ id: string }[]>`
+    with recursive down as (
+      select id, 0 as depth from ${t(sql, "categories")} where id = ${categoryId} and owner_id = ${userId}
+      union all
+      select c.id, down.depth + 1 from ${t(sql, "categories")} c join down on c.parent_id = down.id where down.depth < 20
+    )
+    select id from down`;
+  return rows.map((r) => r.id);
+}
+
+async function streakOf(sql: Sql, userId: string, today: string): Promise<{ streak: number; best: number }> {
+  const rows = await sql<{ day: Date | string }[]>`
+    select day from ${t(sql, "study_log")} where user_id = ${userId} and reviews > 0 order by day desc limit 400`;
+  const days = new Set(rows.map((r) => dateStr(r.day)!));
+  // 오늘 아직 안 했으면 어제까지 이어진 것도 연속으로 친다
+  let d = days.has(today) ? today : addDays(today, -1);
+  let streak = 0;
+  while (days.has(d)) { streak++; d = addDays(d, -1); }
+  const sorted = [...days].sort();
+  let best = 0, run = 0, prev = "";
+  for (const x of sorted) { run = prev && addDays(prev, 1) === x ? run + 1 : 1; best = Math.max(best, run); prev = x; }
+  return { streak, best };
+}
+
+export async function getToday(
+  userId: string,
+  opts: { categoryId?: string | null; newLimit?: number; max?: number } = {},
+): Promise<TodayResponse> {
+  const sql = await db();
+  const today = kstToday();
+  const newLimit = Math.max(0, Math.min(50, Math.trunc(opts.newLimit ?? 10)));
+  const max = Math.max(10, Math.min(300, Math.trunc(opts.max ?? 150)));
+  const folders = opts.categoryId && isUuid(opts.categoryId) ? await folderTree(sql, userId, opts.categoryId) : null;
+  const inFolder = folders ? sql`and d.owner_id = ${userId} and d.category_id = any(${folders}::uuid[])` : sql``;
+
+  type Row = {
+    id: string; front: string; back: string; note: string; deck_id: string; title: string;
+    front_label: string; back_label: string; front_lang: string; back_lang: string; box: number | null;
+  };
+  // 복습할 카드: 복습일이 오늘이거나 지났다 (복습일이 비어 있으면 오늘로 본다)
+  const due = await sql<Row[]>`
+    select c.id, c.front, c.back, c.note, c.deck_id, d.title, d.front_label, d.back_label, d.front_lang, d.back_lang, p.box
+    from ${t(sql, "card_progress")} p
+    join ${t(sql, "cards")} c on c.id = p.card_id
+    join ${t(sql, "decks")} d on d.id = c.deck_id
+    where p.user_id = ${userId} and coalesce(p.due_date, ${today}::date) <= ${today}::date
+      and (d.owner_id = ${userId} or d.is_public) ${inFolder}
+    order by p.due_date nulls first, p.box
+    limit ${max}`;
+  const [{ n: introduced }] = await sql<{ n: number }[]>`
+    select count(*)::int as n from ${t(sql, "card_progress")} where user_id = ${userId} and first_reviewed = ${today}::date and review_count > 0`;
+  const room = Math.max(0, newLimit - introduced);
+  // 새 카드: 내 세트에서 아직 한 번도 안 본 카드 — 학습 날짜가 이른 세트, 세트 안 순서대로
+  const fresh = room
+    ? await sql<Row[]>`
+        select c.id, c.front, c.back, c.note, c.deck_id, d.title, d.front_label, d.back_label, d.front_lang, d.back_lang, null::int as box
+        from ${t(sql, "cards")} c join ${t(sql, "decks")} d on d.id = c.deck_id
+        where d.owner_id = ${userId} ${inFolder}
+          and not exists (select 1 from ${t(sql, "card_progress")} p where p.user_id = ${userId} and p.card_id = c.id)
+        order by d.study_date, d.created_at, c.position
+        limit ${room}`
+    : [];
+  const toCard = (r: Row, isNew: boolean): ReviewCard => ({
+    id: r.id, front: r.front, back: r.back, note: r.note, deckId: r.deck_id, deckTitle: r.title,
+    frontLabel: r.front_label, backLabel: r.back_label, frontLang: r.front_lang, backLang: r.back_lang,
+    box: isNew ? 0 : Math.max(1, r.box ?? 1), isNew,
+  });
+  const cards = [...due.map((r) => toCard(r, false)), ...fresh.map((r) => toCard(r, true))];
+
+  // 4지선다 보기용: 나온 세트들의 다른 카드 (세트당 40장까지)
+  const deckIds = [...new Set(cards.map((c) => c.deckId))];
+  const poolRows = deckIds.length
+    ? await sql<{ id: string; front: string; back: string; deck_id: string }[]>`
+        select id, front, back, deck_id from (
+          select id, front, back, deck_id, row_number() over (partition by deck_id order by random()) as rn
+          from ${t(sql, "cards")} where deck_id = any(${deckIds}::uuid[])
+        ) x where rn <= 40`
+    : [];
+  const pools: TodayResponse["pools"] = {};
+  for (const r of poolRows) (pools[r.deck_id] ??= []).push({ id: r.id, front: r.front, back: r.back });
+
+  const [log] = await sql<{ reviews: number; correct: number }[]>`
+    select reviews, correct from ${t(sql, "study_log")} where user_id = ${userId} and day = ${today}::date`;
+  const { streak } = await streakOf(sql, userId, today);
+  return {
+    cards,
+    pools,
+    stats: {
+      due: due.length,
+      newToday: fresh.length,
+      newIntroduced: introduced,
+      streak,
+      todayReviews: log?.reviews ?? 0,
+      todayCorrect: log?.correct ?? 0,
+    },
+  };
+}
+
+export async function getStats(userId: string): Promise<StatsResponse> {
+  const sql = await db();
+  const today = kstToday();
+  const from = addDays(today, -29);
+  const logs = await sql<{ day: Date | string; reviews: number; correct: number }[]>`
+    select day, reviews, correct from ${t(sql, "study_log")} where user_id = ${userId} and day >= ${from}::date order by day`;
+  const byDay = new Map(logs.map((l) => [dateStr(l.day)!, l]));
+  const days = Array.from({ length: 30 }, (_, i) => {
+    const d = addDays(from, i);
+    const l = byDay.get(d);
+    return { day: d, reviews: l?.reviews ?? 0, correct: l?.correct ?? 0 };
+  });
+  const { streak, best } = await streakOf(sql, userId, today);
+  // 단계 분포: 내 세트의 카드 + 공부한 공개 세트 카드
+  const boxRows = await sql<{ box: number; n: number }[]>`
+    select coalesce(p.box, 0) as box, count(*)::int as n
+    from ${t(sql, "cards")} c join ${t(sql, "decks")} d on d.id = c.deck_id
+    left join ${t(sql, "card_progress")} p on p.card_id = c.id and p.user_id = ${userId}
+    where d.owner_id = ${userId} or p.user_id is not null
+    group by 1`;
+  const boxes: Record<string, number> = { "0": 0, "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+  for (const r of boxRows) boxes[String(r.box)] = r.n;
+  const up = await sql<{ day: Date | string; n: number }[]>`
+    select coalesce(due_date, ${today}::date) as day, count(*)::int as n from ${t(sql, "card_progress")}
+    where user_id = ${userId} and coalesce(due_date, ${today}::date) <= ${addDays(today, 6)}::date
+    group by 1`;
+  const upMap = new Map(up.map((r) => [dateStr(r.day)!, r.n]));
+  // 밀린 복습은 오늘로 합친다
+  const overdue = up.filter((r) => dateStr(r.day)! < today).reduce((s, r) => s + r.n, 0);
+  const upcoming = Array.from({ length: 7 }, (_, i) => {
+    const d = addDays(today, i);
+    return { day: d, count: (upMap.get(d) ?? 0) + (i === 0 ? overdue : 0) };
+  });
+  const [{ n: totalReviews }] = await sql<{ n: number }[]>`
+    select coalesce(sum(reviews), 0)::int as n from ${t(sql, "study_log")} where user_id = ${userId}`;
+  return {
+    days, streak, bestStreak: best, boxes, upcoming,
+    totalCards: Object.values(boxes).reduce((a, b) => a + b, 0),
+    totalReviews,
+  };
+}
+
+/** 홈에 띄울 요약 (가벼운 집계만) */
+export async function getTodaySummary(userId: string, newLimit = 10) {
+  const sql = await db();
+  const today = kstToday();
+  const [r] = await sql<{ due: number; introduced: number; unseen: number; reviews: number }[]>`
+    select
+      (select count(*)::int from ${t(sql, "card_progress")} p join ${t(sql, "cards")} c on c.id = p.card_id
+         join ${t(sql, "decks")} d on d.id = c.deck_id
+         where p.user_id = ${userId} and coalesce(p.due_date, ${today}::date) <= ${today}::date and (d.owner_id = ${userId} or d.is_public)) as due,
+      (select count(*)::int from ${t(sql, "card_progress")} where user_id = ${userId} and first_reviewed = ${today}::date and review_count > 0) as introduced,
+      (select count(*)::int from ${t(sql, "cards")} c join ${t(sql, "decks")} d on d.id = c.deck_id
+         where d.owner_id = ${userId}
+           and not exists (select 1 from ${t(sql, "card_progress")} p where p.user_id = ${userId} and p.card_id = c.id)) as unseen,
+      (select coalesce(sum(reviews), 0)::int from ${t(sql, "study_log")} where user_id = ${userId} and day = ${today}::date) as reviews`;
+  const { streak } = await streakOf(sql, userId, today);
+  return { due: r.due, newToday: Math.min(r.unseen, Math.max(0, newLimit - r.introduced)), streak, todayReviews: r.reviews };
 }

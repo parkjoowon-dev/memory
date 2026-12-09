@@ -2,17 +2,19 @@ import Link from "next/link";
 import { Suspense } from "react";
 import DeckList from "@/components/DeckList";
 import Library from "@/components/Library";
-import { listCategories, listMyDecks, listPublicDecks } from "@/lib/repo";
+import TodayBanner from "@/components/TodayBanner";
+import { getTodaySummary, listCategories, listMyDecks, listPublicDecks } from "@/lib/repo";
 import { getUser } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const user = await getUser();
-  const [mine, cats, pub] = await Promise.all([
+  const [mine, cats, pub, today] = await Promise.all([
     user ? listMyDecks(user.id) : [],
     user ? listCategories(user.id) : [],
     listPublicDecks(user?.id ?? null),
+    user ? getTodaySummary(user.id) : null,
   ]);
 
   return (
@@ -31,6 +33,8 @@ export default async function Home() {
           <Link href="/login" className="btn primary">시작하기</Link>
         </section>
       )}
+
+      {user && today && <TodayBanner s={today} />}
 
       {user && (
         <Suspense>
