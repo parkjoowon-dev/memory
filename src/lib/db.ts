@@ -39,8 +39,11 @@ function createClient() {
   const url = resolveDatabaseUrl();
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
   return postgres(url, {
-    // Vercel(서버리스)은 함수 인스턴스마다 연결이 생기므로 1개만
-    max: process.env.VERCEL ? 1 : 5,
+    // 서버리스는 인스턴스마다 연결이 생기므로 적게
+    max: process.env.VERCEL ? 3 : 5,
+    // Supabase 풀러(Supavisor, transaction 모드)는 한 연결에 쿼리를 겹쳐 보내면(파이프라이닝) 멈춘다.
+    // 실측: 연결 1개 + 동시 쿼리 4개 → 첫 묶음부터 10초 넘게 응답 없음. 한 번에 하나씩만 보낸다.
+    max_pipeline: 1,
     idle_timeout: process.env.VERCEL ? 10 : 20,
     connect_timeout: 10,
     // Supabase 풀러(pgbouncer, 6543 포트)는 prepared statement를 지원하지 않는다.
@@ -67,7 +70,9 @@ export async function db(): Promise<postgres.Sql> {
     // 끊겼을 수 있는 연결은 기다리지 않고 버린다
     const old = globalForDb.sql;
     globalForDb.sql = undefined;
-    old.end({ timeout: 0 }).catch(() => {});
+    // 다른 요청이 아직 쓰는 중일 수 있으니 바로 끊지 않고, 진행 중인 쿼리는 마치게 한 뒤 닫는다
+    // (끊긴 소켓이면 10초 뒤 강제로 닫힌다)
+    old.end({ timeout: 10 }).catch(() => {});
   }
   globalForDb.lastUsed = now;
   if (!globalForDb.sql) globalForDb.sql = createClient();
